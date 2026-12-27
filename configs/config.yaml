@@ -35,3 +35,15 @@ training:
   gradient_clip: 1.0
   lateral_weight: 2.0
   huber_beta: 1.0
+maneuvers:
+  speed_delta_mps: 1.5
+  split_repeats: 4
+  n_estimators: 48
+  max_depth: 10
+  min_samples_leaf: 10
+  max_features: sqrt
+  class_weight: balanced_subsample
+  calibration_c: 1.0
+  calibration_max_iter: 1000
+  calibration_tol: 1.0e-8
+  jobs: 2

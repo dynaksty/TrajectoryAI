@@ -9,13 +9,16 @@ import torch
 
 from src.config import ROOT, load_config
 from src.data.features import neighbors
+from src.data.maneuvers import targets
 from src.inference.network import CHECKPOINT, NeuralForecast
 from src.inference.predictor import predict
 from src.metrics.risk_metrics import assess
 from src.metrics.trajectory_metrics import distances, scores
+from src.models.classifier import DEMO_MODEL, LOCAL_MODEL, load_models, predict_maneuvers
 from src.simulation.generator import generate_scene
 from src.simulation.scenarios import SCENARIOS
 from src.visualization.charts import error_chart
+from src.visualization.maneuvers import maneuver_card
 from src.visualization.road import road_svg
 
 st.set_page_config(
@@ -33,6 +36,18 @@ div[data-testid="stButton"] button{min-height:2.55rem}
 .ta-brand{font-size:26px;font-weight:720;letter-spacing:-.9px;display:flex;align-items:center;gap:10px}
 .ta-badge,.ta-tag{font-size:11px;letter-spacing:1.4px;color:#a6b8d0;text-transform:uppercase;font-weight:600}
 .ta-badge{background:#122c38;color:#70dbfa;padding:7px 12px;border-radius:20px}
+.ta-prob{display:grid;align-items:center;grid-template-columns:104px 1fr 66px;gap:7px;font-size:13px;font-variant-numeric:tabular-nums;color:#afc0d7;margin:6px 0}
+.ta-prob>span:last-child{text-align:right}
+.ta-best{color:#f5faff;font-weight:650}
+.ta-track{display:block;height:6px;background:#283549;border-radius:4px;overflow:hidden}
+.ta-track i{height:100%;display:block;background:#6684a9;border-radius:4px}
+.ta-best .ta-track i{background:#ffae57}
+.ta-fact{color:#4ee3a4;font-size:12px}
+.ta-axis{border-top:1px solid #2b3c52;padding-top:9px;margin:9px 0 4px}
+.ta-hint{font-size:12px;color:#abbbcf;margin-top:8px}
+.ta-risk{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-size:13px;color:#afc0d7}
+.ta-risk b{display:block;font-size:18px;color:#e9f1fb;font-weight:550;margin-top:4px}
+@media(max-width:980px){.ta-risk{grid-template-columns:repeat(2,1fr)}}
 .ta-panel{background:#121c29;border:1px solid #263449;border-radius:14px;padding:17px 19px;margin-bottom:10px}
 .ta-title{font-size:17px;font-weight:650;margin-bottom:12px}
 .ta-row{padding:7px 0;color:#a9bace;font-size:14px;gap:8px}
@@ -57,6 +72,15 @@ def replay_data(kind, seed, config):
 @st.cache_resource(show_spinner="Загружаю веса LSTM…")
 def load_network(path, modified, config):
     return NeuralForecast(path, config, config.training["device"])
+
+
+@st.cache_resource(show_spinner="Загружаю классификаторы…")
+def load_forests(path, modified, config):
+    return load_models(path, config)
+
+
+def stop():
+    ss.playing = False
 
 
 def reset():
@@ -110,6 +134,14 @@ if network is None:
     st.info(
         "Доступны CV и CA. Для LSTM запусти python -m src.training.train из корня проекта и обнови страницу."
     )
+forests = None
+rf_path = LOCAL_MODEL if LOCAL_MODEL.is_file() else DEMO_MODEL
+try:
+    forests = load_forests(rf_path, rf_path.stat().st_mtime_ns, cfg)
+except (ValueError, KeyError, OSError):
+    st.warning(
+        "Нет совместимых классификаторов. Запусти python -m src.training.train_maneuvers и обнови страницу."
+    )
 c1, c2, c3, c4, c5 = st.columns([2.5, 1.05, 2.25, 1.3, 1.05])
 kind = c1.selectbox("Сценарий", list(SCENARIOS), format_func=SCENARIOS.get, on_change=reset)
 seed = c5.number_input("Seed", 0, 2**31 - 1, cfg.seed, on_change=reset)
@@ -123,17 +155,18 @@ model = c3.selectbox(
     index=len(models) - 1 if network is not None else 0,
     format_func=models.get,
 )
-horizons = sorted(set(range(cfg.hz, cfg.future + 1, cfg.hz)) | {cfg.future})
+horizons = cfg.horizons
 steps = c4.selectbox(
     "Горизонт",
     horizons,
     index=len(horizons) - 1,
     format_func=lambda i: f"{i / cfg.hz:g} с",
-    on_change=reset,
+    on_change=stop,
 )
 track = df[df.id == car_id].reset_index(drop=True)
 first, last = cfg.past - 1, len(track) - steps - 1
 ss.setdefault("cursor", min(last, max(first, round(cfg.hz * 5.6))))
+ss.cursor = min(ss.cursor, last)
 layers = ["История", "Факт", "Прогноз", "Транспорт", "ID", "Риск"]
 with st.expander("Слои визуализации"):
     enabled = [
@@ -159,11 +192,28 @@ def player():
     hist = track.iloc[ss.cursor + 1 - cfg.past : ss.cursor + 1]
     ego = hist.iloc[-1]
     pred, ms = predict(hist, model, steps, cfg, network)
-    truth = track.iloc[ss.cursor + 1 : ss.cursor + 1 + steps][["x", "y"]].to_numpy()
+    surroundings = neighbors(frame, ego)
+    _, mask, ids = surroundings
+    panel = ""
+    if forests is not None:
+        probabilities = predict_maneuvers(forests, hist, surroundings, steps, cfg)
+    # Read the future only after the trajectory and both maneuver forecasts are complete.
+    future = track.iloc[ss.cursor + 1 : ss.cursor + 1 + steps]
+    truth = future[["x", "y"]].to_numpy()
+    if forests is not None:
+        actual = None
+        if "Факт" in enabled:
+            actual = targets(
+                ego.lane,
+                ego.vx,
+                future.lane.to_numpy(),
+                future.vx.to_numpy(),
+                cfg.maneuvers["speed_delta_mps"],
+            )
+        panel = maneuver_card(probabilities, steps / cfg.hz, actual)
     past = hist[["x", "y"]].to_numpy()
     error = scores(pred, truth, cfg.hz)
     risk = assess(ego, frame, pred, cfg.hz)
-    _, mask, ids = neighbors(frame, ego)
     chart = error_chart(distances(pred, truth), cfg.hz)
     left, right = st.columns([2.65, 1.05], gap="medium")
     with left:
@@ -244,21 +294,15 @@ def player():
             + row("Соседи", f"{mask.sum()} из 6")
         )
         metrics = row("Инференс", f"{ms:.3f} мс") + row("RMSE", fmt(error["RMSE_m"]))
-        indicators = (
-            row("TTC", fmt(risk.ttc, "с"))
-            + row("THW", fmt(risk.thw, "с"))
-            + row("Мин. зазор в прогнозе", fmt(risk.minimum))
-            + row("Пересечение габаритов", "Да" if risk.overlap else "Нет")
-        )
         st.html(f"""
         <section class="ta-panel"><div class="ta-title">Автомобиль #{car_id:02}<span class="ta-tag">{mode}</span></div>
         <div class="ta-pair">{pair("Скорость", f"{3.6 * (ego.vx**2 + ego.vy**2) ** 0.5:.1f}", "км/ч")}{pair("Ускорение X", f"{ego.ax:+.2f}", "м/с²")}</div>{motion}</section>
+        {panel}
         <section class="ta-panel"><div class="ta-title">Ошибка прогноза<span style="color:#ffae57">{model}</span></div>
         <div class="ta-pair">{pair("ADE", format(error["ADE_m"], ".2f"), "м")}{pair("FDE", format(error["FDE_m"], ".2f"), "м")}</div>{metrics}</section>
-        <section class="ta-panel"><div class="ta-title">Сближение<span class="ta-tag">Симуляция</span></div>
-        {indicators}</section>""")
+        """)
         st.caption(
-            "Прогноз соседей по постоянной скорости. Прочерк означает отсутствие подходящего лидера или конечного значения."
+            f"Две независимые оценки на {steps / cfg.hz:g} с. Полоса определяется по первому переходу центра машины, скорость — по изменению от {cfg.maneuvers['speed_delta_mps']:g} м/с."
         )
 
     with left:
@@ -269,8 +313,13 @@ def player():
             key="errors",
         )
 
+        st.html(f"""
+        <section class="ta-panel"><div class="ta-title">Сближение<span class="ta-tag">Соседи · CV</span></div>
+        <div class="ta-risk"><div>TTC<b>{fmt(risk.ttc, "с")}</b></div><div>THW<b>{fmt(risk.thw, "с")}</b></div>
+        <div>Мин. зазор<b>{fmt(risk.minimum)}</b></div><div>Пересечение<b>{"Да" if risk.overlap else "Нет"}</b></div></div></section>""")
+
 
 player()
 st.caption(
-    "Только для исследований. Время на шкале ограничено кадрами с полной историей и известным будущим."
+    "Только для исследований. Прочерк означает отсутствие подходящего лидера или конечного значения. На шкале доступны кадры с полной историей и известным будущим."
 )

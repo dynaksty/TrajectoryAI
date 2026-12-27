@@ -2,7 +2,7 @@
 
 A local highway trajectory forecasting lab built with Python 3.11, PyTorch and Streamlit. Watch the same scene with three predictors, inspect where the forecasts diverge and reproduce the results from the included checkpoint.
 
-**Version 0.1 · Stages 1–3 · Synthetic data only**
+**Version 0.2 · Stages 1–4 · Synthetic data only**
 [Руководство на русском](docs/GUIDE_RU.md) · [Walk through one example](notebooks/first_prediction.ipynb) · [Test metrics](demo/metrics.csv)
 
 ![A lane change at 5.6 seconds with observed and predicted paths](docs/forecast.svg)
@@ -13,6 +13,7 @@ A local highway trajectory forecasting lab built with Python 3.11, PyTorch and S
 
 - Eight seeded scenarios cover cruising, acceleration and deceleration, following, lane changes, overtaking, dense traffic, emergency braking and a queue forming.
 - Constant velocity (CV), constant acceleration (CA) and a two-layer LSTM forecast 25 positions from 15 observations at 5 Hz. The LSTM uses the selected vehicle's history and road features.
+- Two independent random forests predict lane transitions and speed changes over the selected horizon. Each returns a three-class probability distribution. The dashboard compares the forecasts with recorded outcomes when the **Факт** layer is on.
 - The Russian-language dashboard shows a metric close-up, the full horizon, six neighbor slots, live errors, inference time and simulation-only proximity indicators. Pause to scrub frame by frame.
 - The included [checkpoint](demo/lstm.pt) runs on CPU or CUDA. No highD account, external API or training step is needed for the demo.
 
@@ -73,7 +74,7 @@ python -m src.training.train --epochs 2 --scenes-per-kind 3 --max-cars 2 --devic
 
 To evaluate your own run, use `python -m src.training.evaluate --run reports/run.json --weights checkpoints/lstm.pt --output reports/recheck`. The [YAML configuration](configs/config.yaml) controls timing, sampling, scene count, model and optimizer settings. Changing sampling rate, history or maximum forecast length requires retraining. The horizon selector displays a prefix of the forecast.
 
-## Measured results
+## Trajectory results
 
 The demo used 48 training, 8 validation and 8 test recordings, with 6,912 / 1,152 / 1,152 windows. Seed 42. The best validation loss occurred at epoch 17 of 18. Each split contains independent recordings of the same eight scenario families. Windows overlap within each recording.
 
@@ -91,6 +92,39 @@ CA wins at 1 s. The LSTM has the lowest aggregate ADE and FDE. In the perfectly 
 
 Timing is the median of 100 single-window calls after warm-up with prebuilt local features. Neural timing includes normalization and tensor transfers. Dashboard timing also includes feature construction. Hardware and runtime load affect latency.
 
+## Maneuver classification
+
+The lateral target is the **first** lane boundary crossed by the vehicle center within the selected horizon. Higher lane indices are to the left. The longitudinal target uses the **net** change in forward speed. A gain of at least 1.5 m/s means acceleration, a loss of at least 1.5 m/s means deceleration. Both events can occur together. Change the threshold in `configs/config.yaml` and retrain for a different definition.
+
+Each forest reads 55 features, including the requested horizon, the vehicle's observed motion and the six current neighbor slots with presence masks. Class weights are balanced per bootstrap sample. A separate multinomial logistic calibrator fits each forest's log probabilities on validation records. The trajectory LSTM remains unchanged.
+
+### Measured 5-second results
+
+The classification experiment extends the original split with three further independent sets of scenes. Of 256 recordings, 192 trained the forests, 32 calibrated them and 32 were held out. The 5-second test contains 4,608 overlapping windows. Each row represents an observation window, so multiple rows can describe one physical event.
+
+| Task | Accuracy | Macro precision | Macro recall | Macro F1 | Always keep / steady |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lane transition | 99.44% | 0.998 | 0.774 | 0.854 | 98.37% |
+| Speed change | 93.14% | 0.917 | 0.836 | 0.872 | 75.04% |
+
+The lane model identified 30 of 36 left transitions and 19 of 39 right transitions. This asymmetry matters more than the high aggregate accuracy. In 49 positive windows the observed lateral speed stayed below 0.1 m/s in magnitude. The model got the direction right in 31 of those windows. Scripted traffic gaps can reveal the upcoming maneuver. Real-world early prediction remains unverified.
+
+![Confusion matrices and one-vs-rest precision-recall curves](demo/maneuvers/performance.png)
+
+[Scores by horizon](demo/maneuvers/metrics.csv) · [Per-class PR-AUC and AP](demo/maneuvers/classes.csv) · [Confusion matrices](demo/maneuvers/confusion.csv) · [Lateral motion breakdown](demo/maneuvers/motion.csv) · [Russian tutorial](docs/MANEUVERS_RU.md)
+
+### Replay or retrain both classifiers
+
+The bundled [numeric checkpoint](demo/maneuvers.npz) is ready to use. The first command below replays the saved test split. The second trains new classifiers on CPU. The third reproduces the new run.
+
+```bash
+python -m src.training.evaluate_maneuvers
+python -m src.training.train_maneuvers
+python -m src.training.evaluate_maneuvers --run reports/maneuvers/run.json --weights checkpoints/maneuvers.npz --output reports/maneuvers_recheck
+```
+
+Local classifiers in `checkpoints/maneuvers.npz` take priority over the demo. Run `python -m src.training.train_maneuvers --split-repeats 1 --output reports/quick` for a smaller experiment without replacing the active weights. For reproducibility, each run includes a recording manifest, model checksum and configuration. Training exports numeric arrays and compares their predictions to scikit-learn on the validation split. The loader disables pickle.
+
 ## Design
 
 1. `src/simulation` integrates bounded IDM-like car following and scripted smooth lane changes. It exports SI-valued vehicle-centered samples.
@@ -103,6 +137,6 @@ Timing is the median of 100 single-window calls after warm-up with prebuilt loca
 
 This is a research simulator. It has no connection to a vehicle control system. Its proximity indicators use simplified geometry and sampled times. They cannot establish real-world safety.
 
-Future work includes separate lateral and longitudinal maneuver classifiers, a controlled comparison with an interaction-aware LSTM, and a real-data adapter for [highD](https://levelxdata.com/highd-dataset/). The current CSV reader accepts the project's own schema. No highD data or access credentials are included. Argoverse 2 is a later extension.
+Future work includes a controlled comparison with an interaction-aware LSTM, and a real-data adapter for [highD](https://levelxdata.com/highd-dataset/). The current CSV reader accepts the project's own schema. No highD data or access credentials are included. Argoverse 2 is a later extension.
 
 Longitudinal dynamics follow the [Intelligent Driver Model](https://traffic-simulation.de/info/info_IDM.html) with bounded accelerations and scripted events. Lane-change timing is scenario-driven. No MOBIL implementation is claimed.

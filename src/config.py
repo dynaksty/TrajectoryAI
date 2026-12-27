@@ -33,6 +33,7 @@ class Config:
     data: dict = field(default_factory=dict)
     model: dict = field(default_factory=dict)
     training: dict = field(default_factory=dict)
+    maneuvers: dict = field(default_factory=dict)
 
     @property
     def past(self):
@@ -42,9 +43,17 @@ class Config:
     def future(self):
         return round(self.hz * self.forecast_s)
 
+    @property
+    def horizons(self):
+        """Selectable forecast lengths in frames, including a fractional final second."""
+        return sorted(set(range(self.hz, self.future + 1, self.hz)) | {self.future})
+
     def __post_init__(self):
         if not isinstance(self.hz, int) or self.hz < 1:
             raise ValueError("hz must be a positive integer")
+        if self.maneuvers:
+            if not self.maneuvers["speed_delta_mps"] > 0 or self.maneuvers["split_repeats"] < 1:
+                raise ValueError("Check speed_delta_mps and split_repeats")
         r = self.simulation
         for t in (self.history_s, self.forecast_s, r.duration_s):
             if t <= 0 or not math.isclose(t * self.hz, round(t * self.hz)):

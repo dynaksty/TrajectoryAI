@@ -49,3 +49,27 @@ def test_replay_inference_matches_network():
     assert ">LSTM<" in markup(app)
     assert f"{error['ADE_m']:.2f} <small>м" in markup(app)
     assert f"{error['FDE_m']:.2f} <small>м" in markup(app)
+
+
+def test_maneuvers_react_to_time_and_horizon():
+    import re
+
+    app = AppTest.from_file(str(ROOT / "app/main.py"), default_timeout=45).run()
+
+    def bars():
+        return re.findall(r'ta-track"><i style="width:([\d.]+)%', markup(app))
+
+    full = bars()
+    assert len(full) == 6 and "Манёвры · 5 с" in markup(app)
+    assert "Факт из записи" in markup(app)
+    app.checkbox[1].uncheck().run()
+    assert "Факт из записи" not in markup(app) and full == bars()
+    app.slider[0].set_value(14).run()
+    earlier = bars()
+    assert earlier != full
+    app.selectbox[3].select(5).run()
+    assert bars() != earlier and "Манёвры · 1 с" in markup(app)
+    assert app.slider[0].value == 14
+    one_second = bars()
+    app.selectbox[2].select("CA").run()
+    assert bars() == one_second
