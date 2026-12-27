@@ -1,11 +1,19 @@
-"""Load weights + normalization, then forecast using only a single observed track."""
+"""Load weights + normalization, then forecast using observed vehicle histories."""
 
 import numpy as np
 import torch
 
 from src.config import ROOT
-from src.data.features import FEATURES, globalize, localize, track_features
-from src.data.preprocessing import Normalizer
+from src.data.features import (
+    FEATURES,
+    NEIGHBOR_FEATURES,
+    SLOTS,
+    globalize,
+    localize,
+    track_features,
+)
+from src.data.preprocessing import NeighborNormalizer, Normalizer
+from src.models.interaction_lstm import InteractionLSTM
 from src.models.lstm import TrajectoryLSTM
 
 CHECKPOINT = ROOT / "checkpoints/lstm.pt"
@@ -31,7 +39,20 @@ class NeuralForecast:
             list(FEATURES),
         ):
             raise ValueError("Incompatible sampling or features. Retrain the model.")
-        self.model = TrajectoryLSTM(cfg.future, cfg.hz, **ckpt["model"])
+        name = ckpt.get("architecture", "ego")
+        if name not in ("ego", "interaction"):
+            raise ValueError(f"Unknown architecture: {name}")
+        self.interaction = name == "interaction"
+        if self.interaction:
+            if ckpt["slots"] != list(SLOTS) or ckpt["neighbor_features"] != list(
+                NEIGHBOR_FEATURES
+            ):
+                raise ValueError("Incompatible neighbor features. Retrain the model.")
+            self.neighbor_norm = NeighborNormalizer(
+                ckpt["neighbor_mean"].numpy(), ckpt["neighbor_scale"].numpy()
+            )
+        architecture = InteractionLSTM if self.interaction else TrajectoryLSTM
+        self.model = architecture(cfg.future, cfg.hz, **ckpt["model"])
         self.model.load_state_dict(ckpt["weights"])
         self.model.to(self.device).eval()
         self.normalizer = Normalizer(ckpt["mean"].numpy(), ckpt["scale"].numpy())
@@ -39,18 +60,22 @@ class NeuralForecast:
         self.seed = ckpt["seed"]
 
     @torch.inference_mode()
-    def batch(self, history):
-        """Unscaled local histories [N,H,F] -> local trajectories [N,T,2]."""
+    def batch(self, history, context=None):
+        """Raw [B,H,F] and optional [B,H,6,6] -> local [B,T,2]."""
+        if history.ndim != 3 or history.shape[1:] != (self.past, len(FEATURES)):
+            raise ValueError("Expected complete ego histories [B,H,F]")
+        if self.interaction != (context is not None):
+            raise ValueError("Provide neighbor histories only for Interaction LSTM")
         x = self.normalizer.transform(history)
         v = np.ascontiguousarray(history[:, -1, 2:4], dtype=np.float32)
-        return (
-            self.model(torch.from_numpy(x).to(self.device), torch.from_numpy(v).to(self.device))
-            .cpu()
-            .numpy()
-        )
+        inputs = [x, v]
+        if self.interaction:
+            inputs.append(self.neighbor_norm.transform(context))
+        return self.model(*(torch.from_numpy(a).to(self.device) for a in inputs)).cpu().numpy()
 
-    def __call__(self, history):
+    def __call__(self, history, context=None):
         if len(history) != self.past:
             raise ValueError("History does not match checkpoint")
         local, origin = localize(track_features(history))
-        return globalize(self.batch(local[None])[0], origin)
+        batch_context = None if context is None else context[None]
+        return globalize(self.batch(local[None], batch_context)[0], origin)

@@ -4,7 +4,14 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from src.data.features import FEATURES, FRAME_FIELDS, SLOTS, select_neighbors, track_features
+from src.data.features import (
+    FEATURES,
+    NEIGHBOR_FEATURES,
+    SLOTS,
+    index_frames,
+    select_neighbors,
+    track_features,
+)
 from src.data.loader import synthetic_splits
 
 LATERAL = ("KEEP_LANE", "LANE_CHANGE_LEFT", "LANE_CHANGE_RIGHT")
@@ -18,11 +25,7 @@ COLUMNS = (
     "mean_ay",
     "recent_ax",
     "recent_ay",
-    *(
-        f"{slot}_{field}"
-        for slot in SLOTS
-        for field in ("dx", "dy", "dvx", "dvy", "distance", "present")
-    ),
+    *(f"{slot}_{field}" for slot in SLOTS for field in NEIGHBOR_FEATURES),
     "horizon_s",
 )
 LANE = FEATURES.index("lane")
@@ -99,11 +102,8 @@ def examples(recordings, cfg):
     threshold = cfg.maneuvers["speed_delta_mps"]
     horizons = cfg.horizons
     for df in recordings:
-        if df.scene.nunique() != 1 or df.duplicated(["frame", "id"]).any():
-            raise ValueError("Expected one recording with unique (frame, id) rows")
+        snapshots = index_frames(df)
         scene = df.scene.iloc[0]
-        cars = df[list(FRAME_FIELDS)].to_numpy()
-        snapshots = {k: cars[idx] for k, idx in df.groupby("frame").indices.items()}
         for idx, (car_id, track) in enumerate(df.groupby("id")):
             if idx >= limit:
                 break

@@ -22,26 +22,31 @@ from src.models import constant_acceleration as ca
 from src.models import constant_velocity as cv
 
 
-def evaluate(network, test, cfg, out: Path):
+def evaluate(network, test, cfg, out: Path, interaction=None):
     out.mkdir(exist_ok=True, parents=True)
     t = cfg.future
     hz = cfg.hz
     h = test.history
     batch_size = cfg.training["batch_size"]
     predictors = {
-        "CV": lambda x: cv.predict([0, 0], x[-1, 2:4], t, hz),
-        "CA": lambda x: ca.predict([0, 0], x[-1, 2:4], x[-1, 4:6], t, hz),
-        "LSTM": lambda x: network.batch(x[None])[0],
+        "CV": lambda i: cv.predict([0, 0], h[i, -1, 2:4], t, hz),
+        "CA": lambda i: ca.predict([0, 0], h[i, -1, 2:4], h[i, -1, 4:6], t, hz),
+        "LSTM": lambda i: network.batch(h[i]),
     }
+    if interaction is not None:
+        if test.context is None:
+            raise ValueError("Missing test context")
+        predictors["Interaction LSTM"] = lambda i: interaction.batch(h[i], test.context[i])
     per_scene = []
+    window_errors = {}
     rows, curves = [], {"seconds": np.arange(1, t + 1) / hz}
     for name, predict in predictors.items():
-        if name == "LSTM":
+        if name in ("LSTM", "Interaction LSTM"):
             pred = np.concatenate(
-                [network.batch(h[i : i + batch_size]) for i in range(0, len(h), batch_size)]
+                [predict(slice(i, i + batch_size)) for i in range(0, len(h), batch_size)]
             )
         else:
-            pred = np.stack([predict(x) for x in h])
+            pred = np.stack([predict(i) for i in range(len(h))])
         metric = scores(pred, test.target, hz)
         for scene in np.unique(test.scenes):
             selected = test.scenes == scene
@@ -53,13 +58,21 @@ def evaluate(network, test, cfg, out: Path):
                     **scores(pred[selected], test.target[selected], hz),
                 }
             )
-        curves[name] = distances(pred, test.target).mean(axis=0)
+        error = distances(pred, test.target)
+        curves[name] = error.mean(axis=0)
+        if interaction is not None and name in ("LSTM", "Interaction LSTM"):
+            window_errors[f"{name} ADE_m"] = error.mean(axis=1)
+            window_errors[f"{name} FDE_m"] = error[:, -1]
+
         # One item at a time, including normalization and transfers for LSTM.
-        predict(h[0])
+        def single(i):
+            return predict(slice(i, i + 1) if name in ("LSTM", "Interaction LSTM") else i)
+
+        single(0)
         times = []
-        for x in h[:100]:
+        for i in range(min(len(h), 100)):
             start = perf_counter()
-            predict(x)
+            single(i)
             times.append((perf_counter() - start) * 1000)
         rows.append(
             {
@@ -69,12 +82,17 @@ def evaluate(network, test, cfg, out: Path):
                 "mad_ms": median_abs_deviation(times),
             }
         )
+    if window_errors:
+        keys = {"scene": test.scenes, "vehicle_id": test.vehicle_ids, "frame": test.frames}
+        paired = pd.DataFrame({**keys, **window_errors})
+        paired["delta_m"] = paired["Interaction LSTM ADE_m"] - paired["LSTM ADE_m"]
+        paired.to_csv(out / "windows.csv", index=False, float_format="%.8f")
     pd.DataFrame(per_scene).to_csv(out / "by_scene.csv", index=False)
     table = pd.DataFrame(rows)
     table.to_csv(out / "metrics.csv", index=False)
     pd.DataFrame(curves).to_csv(out / "horizon.csv", index=False)
     fig, ax = plt.subplots(figsize=(7.4, 4.2), layout="constrained")
-    for name, color in zip(predictors, ["#2369b1", "#bf6611", "#028565"]):
+    for name, color in zip(predictors, ["#2369b1", "#bf6611", "#028565", "#923fad"]):
         ax.plot(curves["seconds"], curves[name], color=color, label=name, linewidth=2.2)
     ax.set(
         title="Synthetic highway · held-out scenes",

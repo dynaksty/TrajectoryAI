@@ -66,3 +66,38 @@ def localize(history):
 
 def globalize(relative, origin):
     return np.asarray(relative) + origin
+
+
+NEIGHBOR_FEATURES = ("dx", "dy", "dvx", "dvy", "distance", "present")
+
+
+def index_frames(recording):
+    """Provide one snapshot per timestamp. ID only identifies the ego vehicle."""
+    if recording.scene.nunique() != 1 or recording.duplicated(["frame", "id"]).any():
+        raise ValueError("Expected one recording with a unique row per (frame, id)")
+    cars = recording[list(FRAME_FIELDS)].to_numpy()
+    return {frame: cars[ix] for frame, ix in recording.groupby("frame").indices.items()}
+
+
+def neighbor_history(track, snapshots):
+    """[H,6,6] relative states. Each row reads exactly one observed frame."""
+    if track.empty or track.id.nunique() != 1 or not (np.diff(track.frame) == 1).all():
+        raise ValueError("Expected a single contiguous vehicle history")
+    result = np.empty((len(track), len(SLOTS), len(NEIGHBOR_FEATURES)), dtype=np.float32)
+    for i, car in enumerate(track.itertuples(index=False)):
+        values, mask, _ = select_neighbors(
+            snapshots[car.frame], car.id, car.lane, car.x, car.y, car.vx, car.vy
+        )
+        result[i, :, :-1] = values
+        result[i, :, -1] = mask
+    return result
+
+
+def observed_neighbors(history, recording):
+    """Build the UI input from the selected past interval, rejecting a mixed scene."""
+    if history.empty or history.scene.nunique() != 1:
+        raise ValueError("Expected one scene")
+    observed = recording[
+        (recording.scene == history.scene.iloc[0]) & recording.frame.isin(history.frame)
+    ]
+    return neighbor_history(history, index_frames(observed))

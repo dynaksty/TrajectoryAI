@@ -8,7 +8,7 @@ import streamlit as st
 import torch
 
 from src.config import ROOT, load_config
-from src.data.features import neighbors
+from src.data.features import neighbors, observed_neighbors
 from src.data.maneuvers import targets
 from src.inference.network import CHECKPOINT, NeuralForecast
 from src.inference.predictor import predict
@@ -122,17 +122,32 @@ st.html(f"""<div class="ta-head">
 <span class="ta-tag">Лаборатория прогнозирования　 /　 Автомагистраль</span>
 <span class="ta-badge">●　 Синтетика　 ·　 {cfg.hz} Гц</span></div>""")
 models = {"CV": "Постоянная скорость", "CA": "Постоянное ускорение"}
-network = None
-weights = CHECKPOINT if CHECKPOINT.is_file() else ROOT / "demo/lstm.pt"
-if weights.is_file():
+networks = {}
+sources = {}
+for name, path in (
+    ("LSTM", CHECKPOINT),
+    ("Interaction LSTM", CHECKPOINT.with_name("interaction_lstm.pt")),
+):
+    weights = path if path.is_file() else ROOT / "demo" / path.name
+    if not weights.is_file():
+        continue
     try:
-        network = load_network(weights, weights.stat().st_mtime_ns, cfg)
-        models["LSTM"] = f"LSTM · {str(network.device).upper()}"
+        net = load_network(weights, weights.stat().st_mtime_ns, cfg)
+        if net.interaction != (name == "Interaction LSTM"):
+            raise ValueError("Проверь имя файла модели.")
+        networks[name] = net
+        sources[name] = weights.parent
+        label = "LSTM + соседи" if net.interaction else name
+        models[name] = f"{label} · {str(net.device).upper()}"
     except (ValueError, KeyError, RuntimeError, OSError) as exc:
-        st.warning(f"Веса LSTM не подходят. {exc}")
-if network is None:
+        st.warning(f"Веса {name} не подходят. {exc}")
+if len(networks) < 2:
     st.info(
-        "Доступны CV и CA. Для LSTM запусти python -m src.training.train из корня проекта и обнови страницу."
+        "Чтобы обучить обе сети, запусти python -m src.training.train_interaction и обнови страницу."
+    )
+elif len(set(sources.values())) > 1:
+    st.info(
+        "Выбраны локальные и демонстрационные веса. Для сравнения с одинаковой выборкой обучи обе сети через python -m src.training.train_interaction."
     )
 forests = None
 rf_path = LOCAL_MODEL if LOCAL_MODEL.is_file() else DEMO_MODEL
@@ -152,7 +167,7 @@ car_id = c2.selectbox(
 model = c3.selectbox(
     "Модель",
     list(models),
-    index=len(models) - 1 if network is not None else 0,
+    index=len(models) - 1 if networks else 0,
     format_func=models.get,
 )
 horizons = cfg.horizons
@@ -180,7 +195,11 @@ running = ss.playing
 @st.fragment(run_every=max(0.1, 0.8 / cfg.hz) if running else None)
 def player():
     # Single-item CPU inference is faster without a thread pool on most laptops.
-    if model == "LSTM" and network.device.type == "cpu" and torch.get_num_threads() != 1:
+    if (
+        model in networks
+        and networks[model].device.type == "cpu"
+        and torch.get_num_threads() != 1
+    ):
         torch.set_num_threads(1)
     if ss.playing:
         elapsed = (monotonic() - ss.clock) * cfg.hz * ss.get("rate", 1.0)
@@ -191,7 +210,16 @@ def player():
     frame = df[df.frame == ss.cursor]
     hist = track.iloc[ss.cursor + 1 - cfg.past : ss.cursor + 1]
     ego = hist.iloc[-1]
-    pred, ms = predict(hist, model, steps, cfg, network)
+
+    def forecast(name):
+        context = observed_neighbors(hist, df) if name == "Interaction LSTM" else None
+        return predict(hist, name, steps, cfg, networks.get(name), context=context)
+
+    pred, ms = forecast(model)
+    other = None
+    if model in networks and len(networks) == 2:
+        other = "LSTM" if model == "Interaction LSTM" else "Interaction LSTM"
+        reference, _ = forecast(other)
     surroundings = neighbors(frame, ego)
     _, mask, ids = surroundings
     panel = ""
@@ -214,7 +242,9 @@ def player():
     past = hist[["x", "y"]].to_numpy()
     error = scores(pred, truth, cfg.hz)
     risk = assess(ego, frame, pred, cfg.hz)
-    chart = error_chart(distances(pred, truth), cfg.hz)
+    errors = distances(pred, truth)
+    other_errors = distances(reference, truth) if other else None
+    chart = error_chart(errors, cfg.hz, selected=model, reference=other_errors, other=other)
     left, right = st.columns([2.65, 1.05], gap="medium")
     with left:
         st.html(
@@ -293,7 +323,7 @@ def player():
             + row("Ближайший зазор", fmt(risk.nearest))
             + row("Соседи", f"{mask.sum()} из 6")
         )
-        metrics = row("Инференс", f"{ms:.3f} мс") + row("RMSE", fmt(error["RMSE_m"]))
+        metrics = row("Инференс модели", f"{ms:.3f} мс") + row("RMSE", fmt(error["RMSE_m"]))
         st.html(f"""
         <section class="ta-panel"><div class="ta-title">Автомобиль #{car_id:02}<span class="ta-tag">{mode}</span></div>
         <div class="ta-pair">{pair("Скорость", f"{3.6 * (ego.vx**2 + ego.vy**2) ** 0.5:.1f}", "км/ч")}{pair("Ускорение X", f"{ego.ax:+.2f}", "м/с²")}</div>{motion}</section>
@@ -306,6 +336,20 @@ def player():
         )
 
     with left:
+        if other:
+
+            def summary(name, values, color):
+                return (
+                    f'<span><i style="background:{color}"></i><b>{name}</b>'
+                    f"　ADE {values.mean():.3f} м　FDE {values[-1]:.3f} м</span>"
+                )
+
+            st.html(
+                '<div class="ta-legend ta-compare">'
+                + summary(model, errors, "#ffae57")
+                + summary(other, other_errors, "#bba4ff")
+                + "</div>"
+            )
         st.plotly_chart(
             chart,
             theme=None,
