@@ -1,0 +1,37 @@
+seed: 42
+hz: 5
+history_s: 3
+forecast_s: 5
+simulation:
+  duration_s: 22
+  lane_width: 3.7
+  speed_limit: 39.0
+  acceleration: 2.0
+  deceleration: 2.5
+  max_braking: 7.0
+  time_gap: 1.25
+  min_gap: 2.0
+  lane_change_s: 3.6
+data:
+  scenes_per_kind: 8
+  stride: 3
+  max_cars: 6
+  validation_fraction: 0.15
+  test_fraction: 0.15
+model:
+  hidden_size: 128
+  num_layers: 2
+  dropout: 0.2
+training:
+  device: auto
+  cpu_threads: 3
+  optimizer: AdamW
+  learning_rate: 0.001
+  weight_decay: 0.01
+  batch_size: 64
+  epochs: 18
+  patience: 4
+  min_delta: 0.0001
+  gradient_clip: 1.0
+  lateral_weight: 2.0
+  huber_beta: 1.0
