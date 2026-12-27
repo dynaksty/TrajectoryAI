@@ -2,8 +2,11 @@
 
 import argparse
 from math import atan2, floor
+
 import pandas as pd
-from src.config import Config, ROOT, load_config
+
+from src.config import ROOT, Config, load_config
+
 from .scenarios import SCENARIOS, build
 from .vehicle import idm, lateral_motion
 
@@ -103,9 +106,7 @@ def generate_scene(kind: str, seed: int, config: Config) -> pd.DataFrame:
                     a = -r.deceleration
                 elif elapsed >= 10:
                     a = 0.0
-            elif (
-                kind == "hard_brake" and car.id == 2 and ep.event <= t < ep.event + 2.8
-            ):
+            elif kind == "hard_brake" and car.id == 2 and ep.event <= t < ep.event + 2.8:
                 a = -r.max_braking
             elif kind == "jam" and car.lane == 2 and leader is None and t >= ep.event:
                 a = -4.5 if t < ep.event + 10 else r.acceleration

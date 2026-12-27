@@ -1,8 +1,11 @@
 """Independent seeded traffic episodes on a one-way three-lane motorway."""
 
 from dataclasses import dataclass
+
 import numpy as np
+
 from src.config import Road
+
 from .vehicle import Vehicle
 
 SCENARIOS = {

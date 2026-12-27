@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import sqrt
+
 from src.config import Road
 
 

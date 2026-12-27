@@ -1,4 +1,5 @@
 import numpy as np
+
 from .constant_velocity import predict as cv
 
 

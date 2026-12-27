@@ -1,10 +1,12 @@
 import numpy as np
 import pandas as pd
 import pytest
-from src.config import load_config, Config
-from src.models import constant_acceleration as ca, constant_velocity as cv
-from src.simulation.scenarios import SCENARIOS
+
+from src.config import Config, load_config
+from src.models import constant_acceleration as ca
+from src.models import constant_velocity as cv
 from src.simulation.generator import generate_scene
+from src.simulation.scenarios import SCENARIOS
 from src.simulation.vehicle import lateral_motion
 
 

@@ -1,8 +1,9 @@
 """One configuration shared by simulator, training and replay."""
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
-import math
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,9 +50,7 @@ class Config:
             if t <= 0 or not math.isclose(t * self.hz, round(t * self.hz)):
                 raise ValueError("Each duration must span a whole number of steps")
         if self.past + self.future > round(r.duration_s * self.hz):
-            raise ValueError(
-                "Scene too short for replay. Increase simulation.duration_s"
-            )
+            raise ValueError("Scene too short for replay. Increase simulation.duration_s")
         if min(vars(r).values()) <= 0 or r.lane_width < 3 or r.lane_change_s < 3:
             raise ValueError("Check road parameters, lane width and lane-change time")
 
