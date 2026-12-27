@@ -5,9 +5,11 @@ from math import isfinite
 from time import monotonic
 
 import streamlit as st
+import torch
 
-from src.config import load_config
+from src.config import ROOT, load_config
 from src.data.features import neighbors
+from src.inference.network import CHECKPOINT, NeuralForecast
 from src.inference.predictor import predict
 from src.metrics.risk_metrics import assess
 from src.metrics.trajectory_metrics import distances, scores
@@ -52,6 +54,11 @@ def replay_data(kind, seed, config):
     return generate_scene(kind, seed, config)
 
 
+@st.cache_resource(show_spinner="Загружаю веса LSTM…")
+def load_network(path, modified, config):
+    return NeuralForecast(path, config, config.training["device"])
+
+
 def reset():
     ss.playing = False
     ss.pop("cursor", None)
@@ -59,6 +66,12 @@ def reset():
 
 def seek():
     ss.clock = monotonic()
+    ss.start_frame = ss.cursor
+
+
+def scrub():
+    ss.cursor = ss.scrub_frame
+    seek()
 
 
 def fmt(value, unit="м"):
@@ -86,6 +99,17 @@ st.html(f"""<div class="ta-head">
 <span class="ta-badge">●　 Синтетика　 ·　 {cfg.hz} Гц</span></div>""")
 models = {"CV": "Постоянная скорость", "CA": "Постоянное ускорение"}
 network = None
+weights = CHECKPOINT if CHECKPOINT.is_file() else ROOT / "demo/lstm.pt"
+if weights.is_file():
+    try:
+        network = load_network(weights, weights.stat().st_mtime_ns, cfg)
+        models["LSTM"] = f"LSTM · {str(network.device).upper()}"
+    except (ValueError, KeyError, RuntimeError, OSError) as exc:
+        st.warning(f"Веса LSTM не подходят. {exc}")
+if network is None:
+    st.info(
+        "Доступны CV и CA. Для LSTM запусти python -m src.training.train из корня проекта и обнови страницу."
+    )
 c1, c2, c3, c4, c5 = st.columns([2.5, 1.05, 2.25, 1.3, 1.05])
 kind = c1.selectbox("Сценарий", list(SCENARIOS), format_func=SCENARIOS.get, on_change=reset)
 seed = c5.number_input("Seed", 0, 2**31 - 1, cfg.seed, on_change=reset)
@@ -93,7 +117,12 @@ df = replay_data(kind, seed, cfg)
 car_id = c2.selectbox(
     "Автомобиль", sorted(df.id.unique().tolist()), format_func=lambda i: f"#{i:02}"
 )
-model = c3.selectbox("Модель", list(models), format_func=models.get)
+model = c3.selectbox(
+    "Модель",
+    list(models),
+    index=len(models) - 1 if network is not None else 0,
+    format_func=models.get,
+)
 horizons = sorted(set(range(cfg.hz, cfg.future + 1, cfg.hz)) | {cfg.future})
 steps = c4.selectbox(
     "Горизонт",
@@ -115,17 +144,17 @@ with st.expander("Слои визуализации"):
 running = ss.playing
 
 
-@st.fragment(run_every=max(0.08, 0.5 / cfg.hz) if running else None)
+@st.fragment(run_every=max(0.1, 0.8 / cfg.hz) if running else None)
 def player():
+    # Single-item CPU inference is faster without a thread pool on most laptops.
+    if model == "LSTM" and network.device.type == "cpu" and torch.get_num_threads() != 1:
+        torch.set_num_threads(1)
     if ss.playing:
         elapsed = (monotonic() - ss.clock) * cfg.hz * ss.get("rate", 1.0)
-        if elapsed >= 1:
-            ss.cursor = min(last, ss.cursor + int(elapsed))
-            ss.clock += int(elapsed) / (cfg.hz * ss.get("rate", 1.0))
+        ss.cursor = min(last, ss.start_frame + int(elapsed))
         if ss.cursor >= last:
             ss.playing = False
             st.rerun()
-    left, right = st.columns([2.65, 1.05], gap="medium")
     frame = df[df.frame == ss.cursor]
     hist = track.iloc[ss.cursor + 1 - cfg.past : ss.cursor + 1]
     ego = hist.iloc[-1]
@@ -135,6 +164,8 @@ def player():
     error = scores(pred, truth, cfg.hz)
     risk = assess(ego, frame, pred, cfg.hz)
     _, mask, ids = neighbors(frame, ego)
+    chart = error_chart(distances(pred, truth), cfg.hz)
+    left, right = st.columns([2.65, 1.05], gap="medium")
     with left:
         st.html(
             svg_image(
@@ -180,14 +211,19 @@ def player():
             ss.cursor = min(last, ss.cursor + 1)
             seek()
             st.rerun()
-        c.slider(
-            "Кадр",
-            first,
-            last,
-            key="cursor",
-            label_visibility="collapsed",
-            on_change=seek,
-        )
+        # Timed reruns must not compete with a browser-owned slider value.
+        if ss.playing:
+            c.progress((ss.cursor - first) / (last - first))
+        else:
+            ss.scrub_frame = ss.cursor
+            c.slider(
+                "Кадр",
+                first,
+                last,
+                key="scrub_frame",
+                label_visibility="collapsed",
+                on_change=scrub,
+            )
         e.selectbox(
             "Скорость",
             [0.25, 0.5, 1.0, 1.5, 2.0],
@@ -199,12 +235,6 @@ def player():
         )
         st.html(
             '<div class="ta-tag" style="margin-top:10px">Ошибка положения по горизонту</div>'
-        )
-        st.plotly_chart(
-            error_chart(distances(pred, truth), cfg.hz),
-            theme=None,
-            config={"displayModeBar": False},
-            key="errors",
         )
     with right:
         mode = "Грузовой" if ego.vehicle_type == "truck" else "Легковой"
@@ -229,6 +259,14 @@ def player():
         {indicators}</section>""")
         st.caption(
             "Прогноз соседей по постоянной скорости. Прочерк означает отсутствие подходящего лидера или конечного значения."
+        )
+
+    with left:
+        st.plotly_chart(
+            chart,
+            theme=None,
+            config={"displayModeBar": False},
+            key="errors",
         )
 
 

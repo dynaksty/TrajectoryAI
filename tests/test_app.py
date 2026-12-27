@@ -28,3 +28,24 @@ def test_replay():
     assert app.button[0].label == "Пауза"
     app.button[0].click().run()
     assert "Старт" in app.button[0].label
+
+
+def test_replay_inference_matches_network():
+    from src.config import load_config
+    from src.inference.network import CHECKPOINT, NeuralForecast
+    from src.metrics.trajectory_metrics import scores
+    from src.simulation.generator import generate_scene
+
+    app = AppTest.from_file(str(ROOT / "app/main.py"), default_timeout=30).run()
+    app.selectbox[2].select("LSTM").run()
+    cfg = load_config()
+    i = app.slider[0].value
+    track = generate_scene("lane_change", cfg.seed, cfg).query("id == 1")
+    path = CHECKPOINT if CHECKPOINT.exists() else ROOT / "demo/lstm.pt"
+    network = NeuralForecast(path, cfg, "cpu")
+    pred = network(track.iloc[i - cfg.past + 1 : i + 1])
+    target = track.iloc[i + 1 : i + 1 + cfg.future][["x", "y"]].to_numpy()
+    error = scores(pred, target, cfg.hz)
+    assert ">LSTM<" in markup(app)
+    assert f"{error['ADE_m']:.2f} <small>м" in markup(app)
+    assert f"{error['FDE_m']:.2f} <small>м" in markup(app)

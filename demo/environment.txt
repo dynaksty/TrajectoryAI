@@ -1,0 +1,11 @@
+# CPython 3.11.18, Linux x86_64, CPU build of PyTorch
+numpy==2.4.6
+pandas==2.3.3
+scikit-learn==1.9.1
+torch==2.9.1+cpu
+matplotlib==3.11.2
+plotly==6.9.0
+streamlit==1.69.0
+scipy==1.17.1
+PyYAML==6.0.5
+pytest==9.2.0
