@@ -1,0 +1,6 @@
+# Training changes initialization, dropout and batch order, never the scene split.
+training_seeds: [42, 137, 271, 509, 2026]
+test_seed: 602193
+test_per_kind: 12
+bootstrap_seed: 8147
+bootstrap_draws: 5000

@@ -23,18 +23,24 @@ Two independent random forests classify lane transitions and changes in longitud
 
 ## Results
 
-All data are synthetic. The trajectory experiment uses 48 training, 8 validation and 8 test recordings. Recordings were split before window extraction. Normalization statistics were fitted on training data only.
+The trajectory networks used 48 synthetic recordings for training and 8 for validation. The test set contains 96 new recordings, 12 per scenario type. Recordings were split before window extraction. Normalization statistics were fitted on training data only.
 
-| Model | ADE (m) | FDE at 5 s (m) | RMSE (m) |
-| --- | ---: | ---: | ---: |
-| CV | 1.566 | 4.266 | 4.639 |
-| CA | 0.893 | 3.063 | 3.887 |
-| LSTM | 0.382 | 1.185 | 2.182 |
-| Interaction LSTM | **0.364** | **1.089** | **2.086** |
+The evaluation covers 13,824 test windows and five paired training runs. All errors are in meters. The table pools individual prediction errors across runs.
 
-Including neighbors reduced aggregate ADE by 4.7% across 1,152 test windows. Four of eight recordings showed an improvement, with the largest gain in the overtaking scene. Performance on real traffic data remains unverified.
+| Model | ADE | FDE at 5 s | RMSE | At 1 s | At 3 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CV | 1.530 | 4.137 | 4.601 | 0.188 | 1.607 |
+| CA | 0.874 | 2.969 | 3.895 | **0.035** | 0.765 |
+| LSTM | 0.380 | 1.165 | 2.161 | 0.043 | 0.358 |
+| Interaction LSTM | **0.336** | **0.999** | **1.934** | 0.047 | **0.323** |
 
-[Trajectory metrics](demo/interaction/metrics.csv) · [Per-recording results](demo/interaction/by_scene.csv) · [Maneuver classification](demo/maneuvers/metrics.csv)
+Including neighbors reduced aggregate ADE by 11.7% and FDE by 14.2%. Mean ADE improved on 63 of 96 recordings. Overtaking showed the largest gain. The baseline LSTM was more accurate in dense traffic. Performance on real traffic data remains unverified.
+
+![Error by forecast horizon and paired ADE differences by scenario](demo/study/comparison.png)
+
+At five seconds, macro F1 reached 0.926 for lane transitions and 0.864 for speed changes. The model comparison view includes scenario filters, confusion matrices, precision–recall curves and replay of the largest prediction errors.
+
+[Study report in Russian](docs/STUDY_RU.md) · [Trajectory metrics](demo/study/metrics.csv) · [Uncertainty estimates](demo/study/intervals.csv) · [Maneuver scores](demo/study/maneuvers/metrics.csv)
 
 ## Local setup
 

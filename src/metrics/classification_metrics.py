@@ -68,10 +68,10 @@ def classification_scores(y, probabilities, classes):
     return summary, rows, matrix
 
 
-def evaluate(models, test, cfg, out: Path):
+def evaluate(models, test, cfg, out: Path, *, save_curves=False):
     out.mkdir(exist_ok=True, parents=True)
     summary, detail, confusion = [], [], []
-    plots = {}
+    plots, curves = {}, {}
     motion = []
     for axis, (name, classes) in enumerate(AXES.items()):
         for k in cfg.horizons:
@@ -109,6 +109,14 @@ def evaluate(models, test, cfg, out: Path):
                                 "recall": hits / positives if positives else np.nan,
                             }
                         )
+            if save_curves:
+                for i in (1, 2):
+                    if 0 < (y == i).sum() < len(y):
+                        pp, rr, _ = precision_recall_curve(y == i, p[:, i])
+                        # Keep endpoints of vertical segments. Their area is exactly zero.
+                        changed = np.diff(rr) != 0
+                        keep = np.r_[True, changed] | np.r_[changed, True]
+                        curves[f"{classes[i]}_{k}"] = np.stack([rr[keep], pp[keep]])
             if k == cfg.future:
                 plots[name] = (cm, y, p)
     table = pd.DataFrame(summary)
@@ -116,6 +124,8 @@ def evaluate(models, test, cfg, out: Path):
     pd.DataFrame(detail).to_csv(out / "classes.csv", index=False)
     pd.DataFrame(confusion).to_csv(out / "confusion.csv", index=False)
     pd.DataFrame(motion).to_csv(out / "motion.csv", index=False)
+    if save_curves:
+        np.savez_compressed(out / "curves.npz", **curves)
     plot_results(plots, cfg.forecast_s, out / "performance.png")
     return table
 

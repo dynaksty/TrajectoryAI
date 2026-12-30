@@ -121,6 +121,19 @@ st.html(f"""<div class="ta-head">
 <span>Trajectory<span style="color:#52caff">AI</span></span></div>
 <span class="ta-tag">Лаборатория прогнозирования　 /　 Автомагистраль</span>
 <span class="ta-badge">●　 Синтетика　 ·　 {cfg.hz} Гц</span></div>""")
+view = st.radio(
+    "Раздел",
+    ["Плеер", "Сравнение моделей"],
+    horizontal=True,
+    label_visibility="collapsed",
+    on_change=stop,
+)
+if view == "Сравнение моделей":
+    from src.visualization.benchmark import report
+
+    report(svg_image)
+    st.stop()
+
 models = {"CV": "Постоянная скорость", "CA": "Постоянное ускорение"}
 networks = {}
 sources = {}

@@ -4,3 +4,6 @@
 *.pt binary
 *.png binary
 *.npz binary
+
+# The study report verifies the exact bytes of its published manifest.
+demo/study/run.json text eol=lf

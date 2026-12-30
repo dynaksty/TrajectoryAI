@@ -1,0 +1,14 @@
+{
+  "test_windows": 13824,
+  "test_recordings": 96,
+  "device": "cpu",
+  "torch": "2.9.1+cpu",
+  "single_window_calls": {
+    "CV": 100,
+    "CA": 100,
+    "LSTM": 500,
+    "Interaction LSTM": 500
+  },
+  "run_sha256": "fb10eacc4738b66ee85dfe0e7a812863204e07de1be77b1a8a3194f76b8612f6",
+  "classifier_sha256": "ae5f7ac95449393973eee8636da12c3a9848d0719a5c74bb19139f6e3cfd7000"
+}
