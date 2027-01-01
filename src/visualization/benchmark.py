@@ -174,8 +174,8 @@ def trajectory_report(path):
 
 
 def classification_report(path, hz):
-    totals = pd.read_csv(path / "maneuvers/metrics.csv")
-    classes = pd.read_csv(path / "maneuvers/classes.csv")
+    totals = pd.read_csv(path / "metrics.csv")
+    classes = pd.read_csv(path / "classes.csv")
     horizon = st.selectbox(
         "Горизонт классификации",
         sorted(totals.horizon_s.unique(), reverse=True),
@@ -227,7 +227,7 @@ def classification_report(path, hz):
             }
         )
     )
-    confusion = pd.read_csv(path / "maneuvers/confusion.csv")
+    confusion = pd.read_csv(path / "confusion.csv")
     axis = st.radio(
         "Задача",
         list(AXES),
@@ -269,7 +269,7 @@ def classification_report(path, hz):
     with right:
         st.markdown("#### Точность и полнота")
         fig = go.Figure()
-        with np.load(path / "maneuvers/curves.npz", allow_pickle=False) as archive:
+        with np.load(path / "curves.npz", allow_pickle=False) as archive:
             for label, color in zip(names[1:], ["#4dc5ff", "#ffae57"]):
                 key = f"{label}_{round(horizon * hz)}"
                 if key in archive:
@@ -417,7 +417,7 @@ def report(svg_image):
     if section == "Траектории":
         trajectory_report(path)
     elif section == "Манёвры":
-        classification_report(path, run["config"]["hz"])
+        classification_report(path / "maneuvers", run["config"]["hz"])
     else:
         try:
             failures(path, run, svg_image)

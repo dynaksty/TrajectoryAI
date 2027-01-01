@@ -116,18 +116,26 @@ def pair(label, value, unit):
 
 
 ss.setdefault("playing", False)
+measured = ss.get("section") == "Дорожные данные"
+badge = "Реальные записи　 ·　 5 Гц" if measured else f"Синтетика　 ·　 {cfg.hz} Гц"
 st.html(f"""<div class="ta-head">
 <div class="ta-brand"><span style="font-size:27px;color:#52caff;line-height:1">◩</span>
 <span>Trajectory<span style="color:#52caff">AI</span></span></div>
 <span class="ta-tag">Лаборатория прогнозирования　 /　 Автомагистраль</span>
-<span class="ta-badge">●　 Синтетика　 ·　 {cfg.hz} Гц</span></div>""")
+<span class="ta-badge">●　 {badge}</span></div>""")
 view = st.radio(
     "Раздел",
-    ["Плеер", "Сравнение моделей"],
+    ["Плеер", "Сравнение моделей", "Дорожные данные"],
+    key="section",
     horizontal=True,
     label_visibility="collapsed",
     on_change=stop,
 )
+if view == "Дорожные данные":
+    from src.visualization.highway import report
+
+    report()
+    st.stop()
 if view == "Сравнение моделей":
     from src.visualization.benchmark import report
 

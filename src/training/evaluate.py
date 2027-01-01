@@ -22,7 +22,15 @@ from src.models import constant_acceleration as ca
 from src.models import constant_velocity as cv
 
 
-def evaluate(network, test, cfg, out: Path, interaction=None):
+def evaluate(
+    network,
+    test,
+    cfg,
+    out: Path,
+    interaction=None,
+    *,
+    title="Synthetic highway · held-out scenes",
+):
     out.mkdir(exist_ok=True, parents=True)
     t = cfg.future
     hz = cfg.hz
@@ -95,7 +103,7 @@ def evaluate(network, test, cfg, out: Path, interaction=None):
     for name, color in zip(predictors, ["#2369b1", "#bf6611", "#028565", "#923fad"]):
         ax.plot(curves["seconds"], curves[name], color=color, label=name, linewidth=2.2)
     ax.set(
-        title="Synthetic highway · held-out scenes",
+        title=title,
         xlabel="Forecast horizon (s)",
         ylabel="Mean displacement error (m)",
     )

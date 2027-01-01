@@ -68,7 +68,7 @@ def classification_scores(y, probabilities, classes):
     return summary, rows, matrix
 
 
-def evaluate(models, test, cfg, out: Path, *, save_curves=False):
+def evaluate(models, test, cfg, out: Path, *, save_curves=False, source="synthetic test"):
     out.mkdir(exist_ok=True, parents=True)
     summary, detail, confusion = [], [], []
     plots, curves = {}, {}
@@ -126,16 +126,16 @@ def evaluate(models, test, cfg, out: Path, *, save_curves=False):
     pd.DataFrame(motion).to_csv(out / "motion.csv", index=False)
     if save_curves:
         np.savez_compressed(out / "curves.npz", **curves)
-    plot_results(plots, cfg.forecast_s, out / "performance.png")
+    plot_results(plots, cfg.forecast_s, out / "performance.png", source)
     return table
 
 
-def plot_results(plots, horizon, path):
+def plot_results(plots, horizon, path, source="synthetic test"):
     from matplotlib.figure import Figure
 
     fig = Figure(figsize=(11, 7.5), layout="constrained")
     grid = fig.subplots(2, 2)
-    fig.suptitle(f"Maneuver prediction  /  {horizon:g} s  /  synthetic test", fontweight="bold")
+    fig.suptitle(f"Maneuver prediction  /  {horizon:g} s  /  {source}", fontweight="bold")
     for idx, (name, (cm, y, p)) in enumerate(plots.items()):
         ax, pr = grid[idx]
         labels = ("Keep", "Left", "Right") if idx == 0 else ("Steady", "Accel.", "Decel.")

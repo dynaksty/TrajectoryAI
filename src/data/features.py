@@ -101,3 +101,32 @@ def observed_neighbors(history, recording):
         (recording.scene == history.scene.iloc[0]) & recording.frame.isin(history.frame)
     ]
     return neighbor_history(history, index_frames(observed))
+
+
+def recording_context(recording):
+    """Vectorize the six-slot search over simultaneous egos in dense recordings.
+
+    Output positions follow the input rows. The working set is bounded by a block
+    of 128 egos times the size of one frame, never the length of the recording.
+    """
+    if recording.scene.nunique() != 1 or recording.duplicated(["frame", "id"]).any():
+        raise ValueError("Expected one recording with a unique row per (frame, id)")
+    result = np.zeros((len(recording), len(SLOTS), len(NEIGHBOR_FEATURES)), dtype=np.float32)
+    cars = recording[list(FRAME_FIELDS)].to_numpy(dtype=float)
+    for indices in recording.groupby("frame").indices.values():
+        snapshot = cars[indices]
+        for start in range(0, len(indices), 128):
+            rows = indices[start : start + 128]
+            ego = cars[rows]
+            side = snapshot[:, 1] - ego[:, 1, None]
+            dx = snapshot[:, 2] - ego[:, 2, None]
+            other = snapshot[:, 0] != ego[:, 0, None]
+            for slot, lane in enumerate((0, 0, 1, 1, -1, -1)):
+                valid = other & (side == lane) & ((dx < 0) == bool(slot % 2))
+                active = valid.any(axis=1)
+                nearest = np.where(valid, np.abs(dx), np.inf).argmin(axis=1)
+                delta = snapshot[nearest[active], 2:] - ego[active, 2:]
+                result[rows[active], slot, :4] = delta
+                result[rows[active], slot, 4] = np.hypot(delta[:, 0], delta[:, 1])
+                result[rows[active], slot, 5] = 1
+    return result

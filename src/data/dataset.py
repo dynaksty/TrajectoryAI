@@ -4,7 +4,13 @@ import numpy as np
 import torch
 from torch.utils.data import TensorDataset
 
-from src.data.features import index_frames, localize, neighbor_history, track_features
+from src.data.features import (
+    index_frames,
+    localize,
+    neighbor_history,
+    recording_context,
+    track_features,
+)
 from src.data.loader import synthetic_source, synthetic_splits
 from src.data.preprocessing import Normalizer
 
@@ -43,7 +49,12 @@ def windows(recordings, cfg, *, with_neighbors=False):
     for recording in recordings:
         if recording.scene.nunique() != 1:
             raise ValueError("Each recording must describe exactly one scene")
-        snapshots = index_frames(recording) if with_neighbors else None
+        dense = None
+        if with_neighbors and limit >= 32 and recording.id.nunique() >= 32:
+            recording = recording.reset_index(drop=True)
+            dense = recording_context(recording)
+        elif with_neighbors:
+            snapshots = index_frames(recording)
         for idx, (car_id, track) in enumerate(recording.groupby("id")):
             if idx >= limit:
                 break
@@ -54,7 +65,11 @@ def windows(recordings, cfg, *, with_neighbors=False):
             features = track_features(track)
             # Compute each snapshot once per car, then reuse it in overlapping histories.
             if with_neighbors:
-                context = neighbor_history(track, snapshots)
+                context = (
+                    dense[track.index]
+                    if dense is not None
+                    else neighbor_history(track, snapshots)
+                )
             for stop in range(cfg.past, len(track) - cfg.future + 1, stride):
                 history, origin = localize(features[stop - cfg.past : stop])
                 target = features[stop : stop + cfg.future, :2] - origin
